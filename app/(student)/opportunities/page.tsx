@@ -1,8 +1,9 @@
 import { auth } from '@/auth';
 import { getLatestResult } from '@/lib/db/queries/discovery';
-import { lastFeedUpdate, listOpportunities } from '@/lib/db/queries/opportunities';
+import { lastFeedUpdate, listOpportunityPage, openOpportunityTypes } from '@/lib/db/queries/opportunities';
 import { FEED_SOURCES, SOURCES } from '@/lib/opportunities/sources';
 import OpportunityBrowser from '@/components/opportunities/OpportunityBrowser';
+import { OPPORTUNITY_PAGE } from '@/lib/opportunities/format';
 
 export const metadata = { title: 'Opportunities · Pathora' };
 export const dynamic = 'force-dynamic';
@@ -16,8 +17,9 @@ const updatedFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 
 export default async function OpportunitiesPage() {
   const session = await auth();
   const now = new Date();
-  const [opportunities, latest, updated] = await Promise.all([
-    listOpportunities({ now }),
+  const [firstPage, types, latest, updated] = await Promise.all([
+    listOpportunityPage({ now, limit: OPPORTUNITY_PAGE }),
+    openOpportunityTypes(now),
     session?.user?.id ? getLatestResult(session.user.id) : null,
     lastFeedUpdate(),
   ]);
@@ -37,7 +39,8 @@ export default async function OpportunitiesPage() {
       </header>
 
       <OpportunityBrowser
-        opportunities={opportunities}
+        firstPage={firstPage}
+        types={types}
         mySector={latest?.match.primary.sector ?? null}
         nowIso={now.toISOString()}
       />

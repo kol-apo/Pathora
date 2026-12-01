@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { listMentors, type MentorSort } from '@/lib/db/queries';
+import { listMentors, MAX_MENTOR_PAGE, type MentorSort } from '@/lib/db/queries';
 import { statusForError } from '@/lib/db/queries/errors';
 import { SECTORS } from '@/lib/types';
 
@@ -10,8 +10,10 @@ const QuerySchema = z.object({
   sector: z.enum(['All', ...SECTORS] as [string, ...string[]]).optional(),
   q: z.string().trim().max(120).optional(),
   sort: z.enum(['experience', 'rating', 'booked']).optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
-  skip: z.coerce.number().int().min(0).optional(),
+  /** "first": JointHub mentors lead, then everyone else in the chosen order. */
+  partners: z.literal('first').optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_MENTOR_PAGE).optional(),
+  skip: z.coerce.number().int().min(0).max(10_000).optional(),
 });
 
 export async function GET(request: Request) {
@@ -35,6 +37,7 @@ export async function GET(request: Request) {
       sort: parsed.data.sort as MentorSort | undefined,
       limit: parsed.data.limit,
       skip: parsed.data.skip,
+      partnersFirst: parsed.data.partners === 'first',
     });
     return NextResponse.json({ mentors, total });
   } catch (err) {

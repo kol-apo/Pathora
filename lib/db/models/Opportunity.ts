@@ -64,8 +64,10 @@ const OpportunitySchema = new Schema<IOpportunity>(
 
 OpportunitySchema.index({ url: 1 }, { unique: true, name: 'one_listing_per_url' });
 /** The Opportunities page: open listings, closing soonest first. */
-OpportunitySchema.index({ published: 1, deadline: 1 });
-OpportunitySchema.index({ published: 1, sector: 1, deadline: 1 });
+OpportunitySchema.index({ published: 1, deadline: 1, _id: 1 });
+/** The same, filtered by type or by sector. */
+OpportunitySchema.index({ published: 1, type: 1, deadline: 1, _id: 1 });
+OpportunitySchema.index({ published: 1, sector: 1, deadline: 1, _id: 1 });
 
 const Opportunity: Model<IOpportunity> =
   (mongoose.models.Opportunity as Model<IOpportunity>) ??

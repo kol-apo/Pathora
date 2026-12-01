@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
 import Input from '@/components/ui/Input';
 import ConsultantCard from '@/components/consultant/ConsultantCard';
 import SectorFilter from '@/components/consultant/SectorFilter';
-import { partnersFirst, toConsultant } from '@/lib/mentors';
+import { useDebounced } from '@/components/ui/useDebounced';
+import { toConsultant } from '@/lib/mentors';
 import type { MentorDTO } from '@/lib/db/queries/dto';
 import { SECTORS, type Consultant } from '@/lib/types';
 
@@ -18,6 +19,8 @@ const sortLabels: Record<SortKey, string> = {
 };
 
 const PAGE_SIZE = 6;
+/** How many more each "Show more" loads, at most. */
+const MORE_SIZE = 24;
 
 type LoadState = 'loading' | 'ready' | 'error';
 
@@ -25,7 +28,13 @@ export default function ExplorePage() {
   const [query, setQuery] = useState('');
   const [sector, setSector] = useState('All');
   const [sort, setSort] = useState<SortKey>('experience');
-  const [showAll, setShowAll] = useState(false);
+  const search = useDebounced(query.trim());
+  const [total, setTotal] = useState(0);
+  const [more, setMore] = useState<'idle' | 'loading' | 'error'>('idle');
+  /** The request whose results are on screen or on their way; a new one cancels it. */
+  const current = useRef<AbortController | null>(null);
+  /** The sector and sort on screen: only changing those shows the loading outline. */
+  const shown = useRef('');
   const [consultants, setConsultants] = useState<Consultant[]>([]);
   const [load, setLoad] = useState<LoadState>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -37,56 +46,66 @@ export default function ExplorePage() {
     if (requested && (SECTORS as string[]).includes(requested)) setSector(requested);
   }, []);
 
+  /** One page from the API, which does the filtering, searching, ordering and counting. */
+  const fetchPage = async (skip: number, limit: number, signal: AbortSignal) => {
+    const params = new URLSearchParams({ sort, partners: 'first', skip: String(skip), limit: String(limit) });
+    if (sector !== 'All') params.set('sector', sector);
+    if (search) params.set('q', search);
+    const res = await fetch(`/api/mentors?${params}`, { signal });
+    if (!res.ok) throw new Error(String(res.status));
+    const data: { mentors: MentorDTO[]; total: number } = await res.json();
+    return { found: data.mentors.map(toConsultant), total: data.total };
+  };
+
   /**
-   * Sector and sort are applied by the database: each change asks the API for
-   * that slice, already ordered. The abort stops a slow earlier response from
-   * landing after a newer one and showing the wrong sector.
+   * Any change starts again from the first page. The abort stops a slow
+   * earlier response from landing after a newer one and showing the wrong
+   * results. While someone types, the last results stay until new ones arrive.
    */
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ sort, limit: '100' });
-    if (sector !== 'All') params.set('sector', sector);
+    current.current = controller;
+    const view = `${sector}|${sort}|${attempt}`;
+    if (shown.current !== view) setLoad('loading');
+    shown.current = view;
+    setMore('idle');
 
-    setLoad('loading');
-    fetch(`/api/mentors?${params}`, { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
-      .then((data: { mentors: MentorDTO[] }) => {
-        // Partner mentors (JointHub) lead, then everyone else in the chosen order.
-        setConsultants(partnersFirst(data.mentors.map(toConsultant)));
+    fetchPage(0, PAGE_SIZE, controller.signal)
+      .then((page) => {
+        setConsultants(page.found);
+        setTotal(page.total);
         setLoad('ready');
       })
-      .catch((err) => {
-        if (err.name !== 'AbortError') setLoad('error');
+      .catch(() => {
+        if (!controller.signal.aborted) setLoad('error');
       });
 
     return () => controller.abort();
-  }, [sector, sort, attempt]);
+    // fetchPage only reads the values listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sector, sort, search, attempt]);
 
-  /**
-   * Search runs over the loaded slice in the browser. MongoDB's text index only
-   * matches whole words, so typing "fin" would stop matching "Finance" — this
-   * keeps the as-you-type behaviour students expect.
-   */
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (q === '') return consultants;
-    return consultants.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.role.toLowerCase().includes(q) ||
-        c.company.toLowerCase().includes(q) ||
-        c.focus.some((f) => f.toLowerCase().includes(q)) ||
-        c.tags.some((t) => t.toLowerCase().includes(q)),
-    );
-  }, [consultants, query]);
+  const remaining = total - consultants.length;
+  const next = Math.min(remaining, MORE_SIZE);
 
-  const visible = showAll ? filtered : filtered.slice(0, PAGE_SIZE);
-  const remaining = filtered.length - visible.length;
+  const showMore = async () => {
+    const signal = current.current!.signal;
+    setMore('loading');
+    try {
+      const page = await fetchPage(consultants.length, next, signal);
+      if (signal.aborted) return;
+      setConsultants((have) => [...have, ...page.found.filter((c) => !have.some((h) => h.id === c.id))]);
+      // An empty page means there is nothing left, whatever the count said earlier.
+      setTotal(page.found.length > 0 ? page.total : consultants.length);
+      setMore('idle');
+    } catch {
+      if (!signal.aborted) setMore('error');
+    }
+  };
 
   const resetFilters = () => {
     setQuery('');
     setSector('All');
-    setShowAll(false);
   };
 
   return (
@@ -109,10 +128,7 @@ export default function ExplorePage() {
               icon={<Search size={17} strokeWidth={1.5} />}
               placeholder="Search by name, role, company or skill"
               value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setShowAll(false);
-              }}
+              onChange={(e) => setQuery(e.target.value)}
               aria-label="Search mentors"
               className="flex-1"
             />
@@ -141,16 +157,10 @@ export default function ExplorePage() {
           </div>
 
           <div className="mt-[18px] flex flex-wrap items-center justify-between gap-3">
-            <SectorFilter
-              active={sector}
-              onChange={(s) => {
-                setSector(s);
-                setShowAll(false);
-              }}
-            />
+            <SectorFilter active={sector} onChange={setSector} />
             <p className="text-[13.5px] text-muted" aria-live="polite">
               {load === 'ready'
-                ? `${filtered.length} mentor${filtered.length === 1 ? '' : 's'}`
+                ? `${total} mentor${total === 1 ? '' : 's'}`
                 : load === 'loading'
                   ? 'Loading…'
                   : ''}
@@ -183,25 +193,31 @@ export default function ExplorePage() {
               Try again
             </button>
           </div>
-        ) : filtered.length > 0 ? (
+        ) : consultants.length > 0 ? (
           <>
             <div
               className={`grid gap-5 px-5 pt-6 md:grid-cols-2 md:px-10 lg:grid-cols-3 ${
                 remaining > 0 ? '' : 'pb-14'
               }`}
             >
-              {visible.map((c) => (
+              {consultants.map((c) => (
                 <ConsultantCard key={c.id} consultant={c} />
               ))}
             </div>
 
             {remaining > 0 && (
-              <div className="flex justify-center px-5 pb-14 pt-8 md:px-10">
+              <div className="flex flex-col items-center gap-3 px-5 pb-14 pt-8 md:px-10">
+                {more === 'error' && (
+                  <p role="alert" className="text-sm text-muted">
+                    We couldn&apos;t load more mentors. Try again.
+                  </p>
+                )}
                 <button
-                  onClick={() => setShowAll(true)}
-                  className="rounded border border-line px-[22px] py-[11px] text-sm font-medium text-ink transition-colors hover:bg-surface"
+                  onClick={showMore}
+                  disabled={more === 'loading'}
+                  className="rounded border border-line px-[22px] py-[11px] text-sm font-medium text-ink transition-colors hover:bg-surface disabled:opacity-60"
                 >
-                  Show {remaining} more mentor{remaining === 1 ? '' : 's'}
+                  {more === 'loading' ? 'Loading…' : `Show ${next} more mentor${next === 1 ? '' : 's'}`}
                 </button>
               </div>
             )}

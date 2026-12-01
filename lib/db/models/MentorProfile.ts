@@ -168,8 +168,15 @@ MentorProfileSchema.index(
   },
 );
 
-/** The default explore listing: vetted mentors in a sector, most experienced first. */
-MentorProfileSchema.index({ vetted: 1, sector: 1, experience: -1 });
+/** The Mentors page: approved mentors, in one sector or all, in each order it offers. */
+for (const order of [
+  { experience: -1, _id: 1 },
+  { ratingAvg: -1, ratingCount: -1, _id: 1 },
+  { sessionCount: -1, _id: 1 },
+] as Record<string, 1 | -1>[]) {
+  MentorProfileSchema.index({ vetted: 1, ...order });
+  MentorProfileSchema.index({ vetted: 1, sector: 1, ...order });
+}
 
 // Mongoose 9 pre-hooks take no `next` callback — throwing fails validation.
 MentorProfileSchema.pre('validate', function () {

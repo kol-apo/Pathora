@@ -109,6 +109,19 @@ export function conflictsWithBusy(
  * lead time (nothing too soon) and horizon (nothing too far out).
  */
 export function generateSlots(input: GenerateSlotsInput): Slot[] {
+  return collectSlots(input, false);
+}
+
+/**
+ * The soonest bookable slot, always the same as generateSlots()[0]. Lists of
+ * mentors need only this one, and each slot costs timezone conversions, so it
+ * stops looking once it is found rather than building weeks of them.
+ */
+export function nextSlot(input: GenerateSlotsInput): Slot | null {
+  return collectSlots(input, true)[0] ?? null;
+}
+
+function collectSlots(input: GenerateSlotsInput, soonestOnly: boolean): Slot[] {
   const { rules, timeZone, busy = [] } = input;
   const now = input.now ?? new Date();
 
@@ -130,7 +143,7 @@ export function generateSlots(input: GenerateSlotsInput): Slot[] {
   // Walk calendar days in the mentor's zone. One day of padding each side,
   // because a local day can straddle the UTC bounds of the range.
   let cursor = addDays(formatZonedDate(rangeStart, timeZone), -1);
-  const lastDate = addDays(formatZonedDate(rangeEnd, timeZone), 1);
+  let lastDate = addDays(formatZonedDate(rangeEnd, timeZone), 1);
 
   const found = new Map<number, Slot>();
 
@@ -151,6 +164,12 @@ export function generateSlots(input: GenerateSlotsInput): Slot[] {
       }
     }
     cursor = addDays(cursor, 1);
+    // Check one more day before stopping, so a clock change around midnight
+    // cannot hide an earlier slot.
+    if (soonestOnly && found.size > 0) {
+      if (cursor < lastDate) lastDate = cursor;
+      soonestOnly = false;
+    }
   }
 
   return [...found.values()].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
