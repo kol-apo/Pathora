@@ -1,3 +1,4 @@
+import { joinEarlyMinutes, opensPhrase } from '@/lib/video/window';
 import type { Email } from './send';
 
 /**
@@ -67,7 +68,7 @@ export function confirmedEmail(f: BookingFacts): Email {
 
 ${f.mentor.name} has confirmed your session on ${when(f.startsAt, f.student.timeZone)}.
 
-Join the video call here. It opens 10 minutes before the start:
+Join the video call here. It opens ${opensPhrase(joinEarlyMinutes())}:
 ${f.appUrl}/session/${f.bookingId}
 
 If you can no longer make it, please cancel from your Sessions page so the time frees up for someone else:
@@ -121,7 +122,7 @@ export function reminderEmails(f: BookingFacts): Email[] {
 
 A reminder that your session with ${f.mentor.name} is on ${when(f.startsAt, f.student.timeZone)}.
 
-Join here. The call opens 10 minutes before the start:
+Join here. The call opens ${opensPhrase(joinEarlyMinutes())}:
 ${join}
 
 ${SIGN_OFF}`,
@@ -136,7 +137,7 @@ A reminder that your session with ${first(f.student.name)} is on ${when(f.starts
 
 What they want to talk about: ${f.topic}
 
-Join here. The call opens 10 minutes before the start:
+Join here. The call opens ${opensPhrase(joinEarlyMinutes())}:
 ${join}
 
 ${SIGN_OFF}`,

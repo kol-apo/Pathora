@@ -5,11 +5,12 @@ import type { BookingStatus } from '../models/Booking';
 import {
   dailyClient,
   roomNameFor,
-  sessionWindow,
   VideoUnavailableError,
   type DailyClient,
 } from '@/lib/video/daily';
-import { DataError } from './errors';
+import { ROOM_FAILED } from '@/lib/video/messages';
+import { joinEarlyMinutes, opensPhrase, sessionWindow, windowState } from '@/lib/video/window';
+import { DataError, isDuplicateKeyError } from './errors';
 
 /**
  * The video call behind a booking. Only its student and its mentor can see
@@ -29,6 +30,8 @@ export interface SessionRoomInfo {
   endsAt: string;
   opensAt: string;
   closesAt: string;
+  /** The server's clock, so a wrong clock on someone's device cannot lock them out. */
+  serverNow: string;
   /** Whether a call has taken place and been timed. */
   videoStatus: 'none' | 'provisioned' | 'in_progress' | 'ended';
 }
@@ -66,14 +69,16 @@ export async function getSessionRoomInfo(bookingId: string, userId: string): Pro
     endsAt: new Date(booking.endsAt).toISOString(),
     opensAt: window.opensAt.toISOString(),
     closesAt: window.closesAt.toISOString(),
+    serverNow: new Date().toISOString(),
     videoStatus: video ? (video.status === 'expired' ? 'none' : video.status) : 'none',
   };
 }
 
 /**
  * Let one of the two participants into the call: check the booking is
- * confirmed and the room is open, make the room on first use, record when
- * each person joined, and issue that person's own meeting token.
+ * confirmed and the room is open, make the room on first use, issue that
+ * person's own meeting token, and only then record that they joined. If
+ * Daily fails, the cause is logged and the person sees a short message.
  */
 export async function joinVideoSession(
   bookingId: string,
@@ -92,35 +97,44 @@ export async function joinVideoSession(
     );
   }
   const window = sessionWindow(new Date(booking.startsAt), new Date(booking.endsAt));
-  if (now < window.opensAt) throw new DataError('SESSION_NOT_OPEN', 'The call opens 10 minutes before the session.');
-  if (now > window.closesAt) throw new DataError('SESSION_NOT_OPEN', 'This session has finished.');
-
-  let client: DailyClient;
-  try {
-    client = options.client ?? dailyClient();
-  } catch (err) {
-    throw new DataError('VIDEO_UNAVAILABLE', (err as Error).message);
+  const state = windowState(window, now);
+  if (state === 'early') {
+    throw new DataError('SESSION_NOT_OPEN', `The call opens ${opensPhrase(joinEarlyMinutes())}.`);
   }
+  if (state === 'closed') throw new DataError('SESSION_NOT_OPEN', 'This session has finished.');
 
   try {
+    const client = options.client ?? dailyClient();
     const roomName = roomNameFor(String(booking._id));
     const room = await client.ensureRoom(roomName, window);
-    await VideoSession.updateOne(
-      { booking: booking._id },
-      { $setOnInsert: { booking: booking._id, roomName, roomUrl: room.url, roomExpiresAt: window.closesAt, status: 'provisioned' } },
-      { upsert: true },
-    );
+    const user = await User.findById(userId).select('name').lean();
+    const displayName = role === 'mentor' ? mentor.displayName : (user?.name ?? 'Student').split(' ')[0];
+    const token = await client.createToken(roomName, displayName, role === 'mentor', window);
+
+    const save = () =>
+      VideoSession.updateOne(
+        { booking: booking._id },
+        {
+          $set: { roomName, roomUrl: room.url, roomExpiresAt: window.closesAt },
+          $setOnInsert: { status: 'provisioned' },
+        },
+        { upsert: true },
+      );
+    await save().catch((err) => {
+      // Both people joined at once, and the other request created the record first.
+      if (isDuplicateKeyError(err)) return save();
+      throw err;
+    });
 
     // First join only, for each side.
     const field = role === 'student' ? 'studentJoinedAt' : 'mentorJoinedAt';
     await VideoSession.updateOne({ booking: booking._id, [field]: { $exists: false } }, { $set: { [field]: now } });
-
-    const user = await User.findById(userId).select('name').lean();
-    const displayName = role === 'mentor' ? mentor.displayName : (user?.name ?? 'Student').split(' ')[0];
-    const token = await client.createToken(roomName, displayName, role === 'mentor', window);
     return { roomUrl: room.url, token };
   } catch (err) {
-    if (err instanceof VideoUnavailableError) throw new DataError('VIDEO_UNAVAILABLE', err.message);
+    if (err instanceof VideoUnavailableError) {
+      console.error(`[video] the ${role} could not join booking ${String(booking._id)}: ${err.message}`);
+      throw new DataError('VIDEO_UNAVAILABLE', ROOM_FAILED);
+    }
     throw err;
   }
 }
