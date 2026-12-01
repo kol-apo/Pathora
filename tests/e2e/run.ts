@@ -7,11 +7,12 @@
  * Starts an in-memory MongoDB, fills it with the sample data from
  * scripts/seed.ts, then runs Playwright with the app pointed at it. The real
  * database in .env.local is never used: values set here win over .env.local.
- * Nothing is sent to the AI service, Daily or Resend.
+ * Nothing is sent to the AI service, Daily, Brevo, Resend or Cloudinary.
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { OUTSIDE_SERVICES_OFF } from '../safeEnv';
 
 /**
  * Run a command and wait for it without blocking this process. (A blocking
@@ -35,10 +36,7 @@ async function main() {
     AUTH_SECRET: randomBytes(32).toString('base64'),
     // `next start` outside Vercel must be told to trust its own address.
     AUTH_TRUST_HOST: 'true',
-    AI_PROVIDER: 'mock',
-    AI_API_KEY: '',
-    DAILY_API_KEY: '',
-    RESEND_API_KEY: '',
+    ...OUTSIDE_SERVICES_OFF,
     CRON_SECRET: randomBytes(16).toString('hex'),
   };
 

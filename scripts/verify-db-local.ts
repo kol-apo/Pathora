@@ -9,6 +9,7 @@
  */
 import { spawn } from 'node:child_process';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { OUTSIDE_SERVICES_OFF } from '../tests/safeEnv';
 
 function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<number> {
   // Not spawnSync: blocking here would stop the in-memory database answering.
@@ -21,7 +22,7 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<n
 
 async function main() {
   const mongo = await MongoMemoryServer.create();
-  const env = { ...process.env, MONGODB_URI: mongo.getUri('pathora_verify'), DAILY_API_KEY: '' };
+  const env = { ...process.env, MONGODB_URI: mongo.getUri('pathora_verify'), ...OUTSIDE_SERVICES_OFF };
   try {
     console.log('Throwaway database started. Seeding it...\n');
     if ((await run('npx', ['tsx', 'scripts/seed.ts'], env)) !== 0) throw new Error('Seeding failed.');
