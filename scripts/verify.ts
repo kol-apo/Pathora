@@ -34,7 +34,8 @@ import { emailProvider, parseSender, sendEmail, textToHtml } from '../lib/email/
 import { cancelledByStudentEmail, confirmedEmail, declinedEmail, newRequestEmail, reminderEmails, when } from '../lib/email/bookingEmails';
 import { appUrl } from '../lib/appUrl';
 import { PasswordSchema } from '../lib/auth/password';
-import { roomNameFor, roomProperties, sessionWindow, tokenProperties } from '../lib/video/daily';
+import { CLOCK_LEEWAY_SECONDS, roomNameFor, roomProperties, tokenProperties } from '../lib/video/daily';
+import { sessionWindow } from '../lib/video/window';
 import { bioFor, JOINTHUB_MENTORS } from './data/jointhub-mentors';
 import { join } from 'node:path';
 import {
@@ -87,15 +88,29 @@ let passed = 0;
 let failed = 0;
 let group = '';
 
+export interface CheckResult {
+  group: string;
+  label: string;
+  passed: boolean;
+  detail?: string;
+}
+
+/** Every check that has run. Vitest reads this to report each one as its own test. */
+const results: CheckResult[] = [];
+/** True when run as `npm run verify`, false when Vitest imports this file. */
+const runDirectly = /verify\.ts$/.test(process.argv[1] ?? '');
+
 const section = (name: string) => {
   group = name;
+  if (!runDirectly) return;
   console.log(`\n── ${name} ${'─'.repeat(Math.max(0, 58 - name.length))}`);
 };
 
 function ok(label: string, cond: boolean, detail?: string) {
+  results.push({ group, label, passed: cond, detail });
   if (cond) {
     passed++;
-    console.log(`  PASS  ${label}`);
+    if (runDirectly) console.log(`  PASS  ${label}`);
   } else {
     failed++;
     console.log(`  FAIL  ${label}${detail ? `\n        ${detail}` : ''}`);
@@ -1358,12 +1373,12 @@ async function videoTests() {
   section('Video rooms');
   const start = new Date('2026-11-02T10:00:00Z');
   const end = new Date('2026-11-02T10:45:00Z');
-  const win = sessionWindow(start, end);
+  const win = sessionWindow(start, end, 10);
   eq('the room opens 10 minutes before the start', win.opensAt.toISOString(), '2026-11-02T09:50:00.000Z');
   eq('and closes 15 minutes after the end', win.closesAt.toISOString(), '2026-11-02T11:00:00.000Z');
   const props = roomProperties(win);
-  ok('Daily is told the same window, and to remove everyone when it closes', props.nbf === Math.floor(win.opensAt.getTime() / 1000) && props.exp === Math.floor(win.closesAt.getTime() / 1000) && props.eject_at_room_exp === true);
-  eq('two people at most', props.max_participants, 2);
+  ok('Daily is told the same window (with a minute for clock differences), and to remove everyone when it closes', props.nbf === Math.floor(win.opensAt.getTime() / 1000) - CLOCK_LEEWAY_SECONDS && props.exp === Math.floor(win.closesAt.getTime() / 1000) && props.eject_at_room_exp === true);
+  ok('two people at most: one connection for each of the only two ids', props.enforce_unique_user_ids === true && tokenProperties('r', 'Kofi', true, win).user_id === 'mentor' && tokenProperties('r', 'Ada', false, win).user_id === 'student');
   ok('no recording setting is ever sent', !Object.keys(props).some((k) => /record/i.test(k)));
   ok('only the mentor hosts', tokenProperties('r', 'Kofi', true, win).is_owner && !tokenProperties('r', 'Ada', false, win).is_owner);
   ok('a pass stops working when the room closes', tokenProperties('r', 'Ada', false, win).exp === props.exp);
@@ -1531,7 +1546,8 @@ async function privacyTests() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-async function main() {
+/** Run every check and return each result. Used by tests/unit/checks.test.ts. */
+export async function runChecks(): Promise<CheckResult[]> {
   await timezoneTests();
   await slotTests();
   await schemaTests();
@@ -1548,11 +1564,20 @@ async function main() {
   await photoTests();
   await emailTests();
   await privacyTests();
+  return results;
+}
+
+async function main() {
+  await runChecks();
 
   console.log(`\n${'═'.repeat(62)}`);
   console.log(failed === 0 ? `ALL ${passed} CHECKS PASSED` : `${passed} passed, ${failed} FAILED`);
   process.exit(failed === 0 ? 0 : 1);
 }
 
-void group;
-main();
+if (runDirectly) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

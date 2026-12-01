@@ -9,3 +9,6 @@ export function deadlineLabel(deadline: string | null, now = new Date()): { text
   const left = days <= 0 ? 'closes today' : days === 1 ? '1 day left' : `${days} days left`;
   return { text: `Closes ${dateFormat.format(date)} · ${left}`, urgent: days <= 14 };
 }
+
+/** How many listings the Opportunities page shows at a time. */
+export const OPPORTUNITY_PAGE = 20;

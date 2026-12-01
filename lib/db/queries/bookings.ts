@@ -20,6 +20,8 @@ export interface CreateBookingInput {
   discoveryResultId?: string;
   /** Booked from a mentor surfaced on that result. Requires discoveryResultId. */
   viaBridge?: boolean;
+  /** Booked straight from the recommendation card, so no profile view is recorded. */
+  withoutProfileView?: boolean;
   /** The student's timezone, from their browser; ignored unless it is a real one. */
   studentTimeZone?: string;
   now?: Date;
@@ -120,13 +122,16 @@ export async function createBooking(input: CreateBookingInput): Promise<BookingD
     });
 
     if (viaBridge) {
-      // Booking implies the profile was seen. Stamp the view first if the
-      // view call never arrived, so the funnel never shows a booking without one.
+      // Booking from a profile means it was seen: stamp the view first if the
+      // view call never arrived. One-tap booking skips the profile, so it
+      // counts as a booking without a view.
       const stampedAt = new Date();
-      await BridgeRecommendation.updateOne(
-        { discoveryResult: discoveryResultId, mentor: mentorId, viewedAt: { $exists: false } },
-        { $set: { viewedAt: stampedAt } },
-      );
+      if (!input.withoutProfileView) {
+        await BridgeRecommendation.updateOne(
+          { discoveryResult: discoveryResultId, mentor: mentorId, viewedAt: { $exists: false } },
+          { $set: { viewedAt: stampedAt } },
+        );
+      }
       await BridgeRecommendation.updateOne(
         { discoveryResult: discoveryResultId, mentor: mentorId, bookedAt: { $exists: false } },
         { $set: { bookedAt: stampedAt } },

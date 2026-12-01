@@ -13,6 +13,10 @@
  */
 import './env';
 import mongoose from 'mongoose';
+import { refuseOnProduction } from '../lib/db/production';
+import { VideoUnavailableError } from '../lib/video/daily';
+import { ROOM_FAILED } from '../lib/video/messages';
+import { CLOSES_AFTER_MS } from '../lib/video/window';
 import dbConnect from '../lib/db/connect';
 import {
   AnalyticsEvent,
@@ -81,6 +85,7 @@ async function main() {
     process.exit(0);
   }
 
+  refuseOnProduction('these checks create test accounts; use npm run verify:db:local');
   await dbConnect();
   console.log(`connected (run marker: ${RUN})\n`);
 
@@ -672,6 +677,22 @@ async function main() {
       ok('the call cannot be joined before it opens', false, 'it succeeded');
     } catch (err) {
       ok('the call cannot be joined before it opens', err instanceof DataError && err.code === 'SESSION_NOT_OPEN');
+    }
+    {
+      const down = { ...fakeDaily, createToken: async (): Promise<string> => { throw new VideoUnavailableError('private detail'); } };
+      const err = await joinVideoSession(String(callBooking._id), String(students[1]._id), { client: down }).catch((e) => e);
+      ok('a Daily failure shows a short message, never its details', err instanceof DataError && err.code === 'VIDEO_UNAVAILABLE' && err.message === ROOM_FAILED);
+      ok('and is not recorded as a join', !(await VideoSession.exists({ booking: callBooking._id })));
+      await Promise.all([
+        joinVideoSession(String(callBooking._id), String(students[1]._id), { client: fakeDaily }),
+        joinVideoSession(String(callBooking._id), String(mentorUser._id), { client: fakeDaily }),
+      ]);
+      const both = await VideoSession.find({ booking: callBooking._id }).lean();
+      ok('both joining at the same moment makes one record with both joins', both.length === 1 && !!both[0].studentJoinedAt && !!both[0].mentorJoinedAt);
+      const after = new Date(callBooking.endsAt.getTime() + CLOSES_AFTER_MS + 1);
+      const late = await joinVideoSession(String(callBooking._id), String(students[1]._id), { client: fakeDaily, now: after }).catch((e) => e);
+      ok('the call cannot be joined after it closes', late instanceof DataError && late.code === 'SESSION_NOT_OPEN');
+      tokens.length = 0;
     }
     const studentJoin = await joinVideoSession(String(callBooking._id), String(students[1]._id), { client: fakeDaily });
     const mentorJoin = await joinVideoSession(String(callBooking._id), String(mentorUser._id), { client: fakeDaily });

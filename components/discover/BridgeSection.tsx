@@ -3,6 +3,7 @@ import type { Sector } from '@/lib/types';
 import type { BridgeView } from '@/lib/db/queries/discovery';
 import { toConsultant } from '@/lib/mentors';
 import ConsultantCard from '@/components/consultant/ConsultantCard';
+import MatchBooking from './MatchBooking';
 
 /**
  * The mandatory bridge from a discovery result to people: the three approved
@@ -57,7 +58,9 @@ export default function BridgeSection({
               <ConsultantCard
                 consultant={toConsultant(m)}
                 href={resultId ? `/consultants/${m.id}?bridge=${resultId}` : undefined}
-              />
+              >
+                <MatchBooking mentor={m} resultId={resultId} />
+              </ConsultantCard>
             </li>
           ))}
         </ol>

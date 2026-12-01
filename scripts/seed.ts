@@ -4,11 +4,13 @@
  *   npm run seed           # upsert; leaves existing data alone
  *   npm run seed -- --fresh   # drop the collections first
  *
- * Requires MONGODB_URI. Safe to re-run.
+ * Requires MONGODB_URI. Safe to re-run. Refuses to run on production: use
+ * `npm run create-indexes` there instead.
  */
 import './env';
 import mongoose from 'mongoose';
 import dbConnect from '../lib/db/connect';
+import { refuseOnProduction } from '../lib/db/production';
 import {
   AnalyticsEvent,
   Availability,
@@ -71,6 +73,8 @@ async function main() {
     console.error('MONGODB_URI is not set. Copy .env.example to .env.local and fill it in.');
     process.exit(1);
   }
+
+  refuseOnProduction('the seed adds sample accounts (and --fresh deletes everything)');
 
   await dbConnect();
   console.log('connected');

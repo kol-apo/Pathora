@@ -5,7 +5,7 @@
  *
  * Admins approve mentors and see research data, so the role can never be
  * chosen at sign-up: the account must exist first (sign up on the site), then
- * someone with access to the database runs this. Sign out and back in after.
+ * someone with access to the database runs this. It takes effect straight away.
  */
 import './env';
 import mongoose from 'mongoose';
@@ -30,7 +30,7 @@ async function main() {
     await mongoose.disconnect();
     process.exit(1);
   }
-  console.log(`${user.name} <${user.email}> is now an admin. Sign out and back in to pick up the new role.`);
+  console.log(`${user.name} <${user.email}> is now an admin. Open /admin on the site.`);
   await mongoose.disconnect();
 }
 

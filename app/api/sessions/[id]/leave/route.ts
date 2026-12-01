@@ -4,6 +4,7 @@ import { syncVideoSession } from '@/lib/db/queries/video';
 import { DataError, statusForError } from '@/lib/db/queries/errors';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
 /**
  * POST /api/sessions/:id/leave — after someone leaves, record the call's

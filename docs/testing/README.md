@@ -1,6 +1,25 @@
 # Testing, performance and compatibility
 
-Results measured on 31 October 2026. How to rerun each one is in the main [README](../../README.md#checking-that-it-works).
+Results measured on 31 October 2026. How to rerun each one is in the main [README](../../README.md#tests).
+
+## Final submission results (1 December 2026)
+
+These are the latest results. The sections after this one are from 31 October 2026, before this update, and are kept for comparison. Both used the same laptop, the sample data, temporary databases, and no outside services.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Types and lint | `npx tsc --noEmit`, `npm run lint` | No errors or warnings |
+| Unit (Vitest) | `npm test` | 412 of 412 pass, including all 344 original checks |
+| Original unit checks | `npm run verify` | 344 of 344 pass |
+| Integration (Vitest) | `npm run test:integration` | 20 of 20 pass |
+| Database checks | `npm run verify:db:local` | 147 of 147 pass |
+| Browser (Playwright) | `npm run test:e2e` | 92 of 92 pass: 23 each in Chrome, Edge, Firefox and an Android-sized Chrome screen |
+| Load (200 students at once) | `npm run test:load` | Passed on 1 December, before the final sign-in fix, with no failed requests. [Full results](../../tests/load/results/2026-12-01-00-06.md) |
+| README walkthrough | By a temporary script, in a fresh copy of the project | Passed, from installing to both people opening the session room. Daily was off, so no call was made |
+
+**Booking with 200 students:** when all wanted the same time, exactly 1 was booked and 199 were told it had gone. When all wanted different times, all 200 were booked. The app, the database and the students shared one laptop, so the times recorded are not the live site's.
+
+**Not covered:** a real video call between two devices, real Safari, live Gemini, real email or photo uploads, and the live site.
 
 ## Test environment
 

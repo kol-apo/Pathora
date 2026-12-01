@@ -10,8 +10,11 @@ import PartnerMark from './PartnerMark';
 export default function ConsultantCard({
   consultant,
   href,
+  children,
 }: {
   consultant: Consultant;
+  /** Replaces the availability line and button, as the bridge's one-tap booking does. */
+  children?: React.ReactNode;
   /** Where the card leads. Defaults to the profile; the bridge adds its result. */
   href?: string;
 }) {
@@ -73,26 +76,30 @@ export default function ConsultantCard({
           )}
         </div>
 
-        <div className="flex items-center gap-[7px]">
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${available ? 'bg-available' : 'bg-faint'}`}
-            aria-hidden="true"
-          />
-          <span className={`text-[13px] ${available ? 'text-available' : 'text-muted'}`}>
-            {!bookable ? 'Not taking bookings yet' : available ? 'Available this week' : `Next slot ${c.nextSlot}`}
-          </span>
-        </div>
+        {children ?? (
+          <>
+            <div className="flex items-center gap-[7px]">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${available ? 'bg-available' : 'bg-faint'}`}
+                aria-hidden="true"
+              />
+              <span className={`text-[13px] ${available ? 'text-available' : 'text-muted'}`}>
+                {!bookable ? 'Not taking bookings yet' : available ? 'Available this week' : `Next slot ${c.nextSlot}`}
+              </span>
+            </div>
 
-        <Link
-          href={profileHref}
-          className={
-            bookable
-              ? 'rounded bg-navy py-[11px] text-center text-sm font-medium text-white transition-colors hover:bg-navy-deep'
-              : 'rounded border border-line py-[11px] text-center text-sm font-medium text-ink transition-colors hover:bg-surface'
-          }
-        >
-          {bookable ? 'Book a Session' : 'View profile'}
-        </Link>
+            <Link
+              href={profileHref}
+              className={
+                bookable
+                  ? 'rounded bg-navy py-[11px] text-center text-sm font-medium text-white transition-colors hover:bg-navy-deep'
+                  : 'rounded border border-line py-[11px] text-center text-sm font-medium text-ink transition-colors hover:bg-surface'
+              }
+            >
+              {bookable ? 'Book a Session' : 'View profile'}
+            </Link>
+          </>
+        )}
       </div>
     </article>
   );

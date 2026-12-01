@@ -7,6 +7,7 @@ import type { BookingDTO, MentorDTO } from "@/lib/db/queries/dto";
 import Avatar from "@/components/ui/Avatar";
 import CancelBookingButton from "@/components/dashboard/CancelBookingButton";
 import { roleLine } from "@/lib/mentors";
+import { opensPhrase, sessionWindow, windowState } from "@/lib/video/window";
 import RateSession, { RatedStars } from "./RateSession";
 
 type Session = BookingDTO & { mentor: MentorDTO };
@@ -46,10 +47,12 @@ function statusOf(
   }
 }
 
-/** The video room is open from 10 minutes before the start until 15 minutes after the end. */
-const opensSoon = (s: Session, now: Date) =>
-  now.getTime() >= Date.parse(s.startsAt) - 10 * 60_000 &&
-  now.getTime() <= Date.parse(s.endsAt) + 15 * 60_000;
+/** Whether the video room is open: the same rule the server applies. */
+const isOpen = (s: Session, now: Date, earlyMinutes: number) =>
+  windowState(
+    sessionWindow(new Date(s.startsAt), new Date(s.endsAt), earlyMinutes),
+    now,
+  ) === "open";
 
 const toneClass = {
   ok: "bg-available/10 text-available",
@@ -60,10 +63,12 @@ const toneClass = {
 function SessionRow({
   s,
   now,
+  earlyMinutes,
   past = false,
 }: {
   s: Session;
   now: Date;
+  earlyMinutes: number;
   past?: boolean;
 }) {
   const start = new Date(s.startsAt);
@@ -127,12 +132,12 @@ function SessionRow({
             <Link
               href={`/session/${s.id}`}
               className={
-                opensSoon(s, now)
+                isOpen(s, now, earlyMinutes)
                   ? "rounded bg-navy px-3.5 py-2 text-[13px] font-medium text-white transition-colors hover:bg-navy-deep"
                   : "rounded border border-line px-3.5 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-surface"
               }
             >
-              {opensSoon(s, now) ? "Join" : "Session room"}
+              {isOpen(s, now, earlyMinutes) ? "Join" : "Session room"}
             </Link>
           )}
           {canCancel && (
@@ -186,9 +191,21 @@ function Group({
  * calendar. Grouped after the page loads, because the server does not know
  * the viewer's timezone and "today" depends on it.
  */
-export default function SessionsBoard({ bookings }: { bookings: Session[] }) {
+export default function SessionsBoard({
+  bookings,
+  earlyMinutes,
+}: {
+  bookings: Session[];
+  /** How long before the start a call opens. */
+  earlyMinutes: number;
+}) {
   const [now, setNow] = useState<Date | null>(null);
-  useEffect(() => setNow(new Date()), []);
+  // Kept up to date, so "Join" appears when a call opens without a reload.
+  useEffect(() => {
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
 
   if (bookings.length === 0) {
     return (
@@ -222,16 +239,22 @@ export default function SessionsBoard({ bookings }: { bookings: Session[] }) {
   const byStart = (a: Session, b: Session) =>
     a.startsAt.localeCompare(b.startsAt);
 
+  // Today's sessions, plus any call still open, which may have started before
+  // midnight or have just ended (the room stays open a little longer).
   const todays = bookings
     .filter(
       (s) =>
         live(s) &&
-        dayKey(new Date(s.startsAt)) === today &&
-        new Date(s.endsAt) >= now,
+        ((dayKey(new Date(s.startsAt)) === today &&
+          new Date(s.endsAt) >= now) ||
+          (s.status === "confirmed" && isOpen(s, now, earlyMinutes))),
     )
     .sort(byStart);
   const upcoming = bookings
-    .filter((s) => live(s) && dayKey(new Date(s.startsAt)) > today)
+    .filter(
+      (s) =>
+        live(s) && !todays.includes(s) && dayKey(new Date(s.startsAt)) > today,
+    )
     .sort(byStart);
   const past = bookings
     .filter((s) => !todays.includes(s) && !upcoming.includes(s))
@@ -249,12 +272,12 @@ export default function SessionsBoard({ bookings }: { bookings: Session[] }) {
         title="Today"
         hint={
           todays.length
-            ? "The call opens 10 minutes before each session."
+            ? `Each call opens ${opensPhrase(earlyMinutes)}.`
             : undefined
         }
       >
         {todays.length ? (
-          todays.map((s) => <SessionRow key={s.id} s={s} now={now} />)
+          todays.map((s) => <SessionRow key={s.id} s={s} now={now} earlyMinutes={earlyMinutes} />)
         ) : (
           <li className="px-5 py-5 text-[13.5px] text-muted">Nothing today.</li>
         )}
@@ -262,7 +285,7 @@ export default function SessionsBoard({ bookings }: { bookings: Session[] }) {
 
       <Group title="Coming up">
         {upcoming.length ? (
-          upcoming.map((s) => <SessionRow key={s.id} s={s} now={now} />)
+          upcoming.map((s) => <SessionRow key={s.id} s={s} now={now} earlyMinutes={earlyMinutes} />)
         ) : (
           <li className="flex flex-wrap items-center justify-between gap-3 px-5 py-5 text-[13.5px] text-muted">
             Nothing booked yet.
@@ -279,7 +302,7 @@ export default function SessionsBoard({ bookings }: { bookings: Session[] }) {
       {past.length > 0 && (
         <Group title="Past">
           {past.map((s) => (
-            <SessionRow key={s.id} s={s} now={now} past />
+            <SessionRow key={s.id} s={s} now={now} earlyMinutes={earlyMinutes} past />
           ))}
         </Group>
       )}

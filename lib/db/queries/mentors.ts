@@ -3,9 +3,10 @@ import { isValidObjectId, type QueryFilter } from 'mongoose';
 import dbConnect from '../connect';
 import { Availability, Booking, MentorProfile } from '../models';
 import type { IMentorProfile } from '../models/MentorProfile';
-import { generateSlots, type BusyInterval } from '@/lib/booking/slots';
+import { generateSlots, nextSlot, type BusyInterval } from '@/lib/booking/slots';
 import type { Sector } from '@/lib/types';
 import { DataError } from './errors';
+import { containsText, splitPage, type PagePart } from './paging';
 import { toMentorDTO, type MentorDTO, type SlotDTO } from './dto';
 
 export type MentorSort = 'experience' | 'rating' | 'booked';
@@ -18,12 +19,18 @@ export interface ListMentorsOptions {
   skip?: number;
   /** Unvetted mentors are hidden from students; the admin queue passes false. */
   vettedOnly?: boolean;
+  /** Mentors from partner organisations before everyone else, each group in the chosen order. */
+  partnersFirst?: boolean;
 }
 
+/** The most mentors one request can ask for. */
+export const MAX_MENTOR_PAGE = 100;
+
+// Each ends with _id, so equal mentors keep one order and pages never repeat or miss anyone.
 const SORTS: Record<MentorSort, Record<string, 1 | -1>> = {
-  experience: { experience: -1 },
-  rating: { ratingAvg: -1, ratingCount: -1 },
-  booked: { sessionCount: -1 },
+  experience: { experience: -1, _id: 1 },
+  rating: { ratingAvg: -1, ratingCount: -1, _id: 1 },
+  booked: { sessionCount: -1, _id: 1 },
 };
 
 export async function listMentors(
@@ -31,29 +38,42 @@ export async function listMentors(
 ): Promise<{ mentors: MentorDTO[]; total: number }> {
   await dbConnect();
 
-  const { sector, query, sort = 'experience', limit = 24, skip = 0, vettedOnly = true } = options;
+  const { sector, query, sort = 'experience', vettedOnly = true, partnersFirst = false } = options;
+  const limit = Math.min(MAX_MENTOR_PAGE, Math.max(1, options.limit ?? 24));
+  const skip = Math.max(0, options.skip ?? 0);
 
   const filter: QueryFilter<IMentorProfile> = {};
   if (vettedOnly) filter.vetted = true;
   if (sector && sector !== 'All') filter.sector = sector;
 
-  const trimmed = query?.trim();
-  if (trimmed) {
-    // $text uses the weighted index; a regex fallback would scan the whole
-    // collection and ignore the weighting.
-    filter.$text = { $search: trimmed };
+  // Part-words must match as someone types ("fin" finds "Finance"), which a
+  // text index cannot do. The indexes narrow by approval and sector first;
+  // the search then checks only those mentors.
+  const contains = containsText(query);
+  if (contains) {
+    filter.$or = ['displayName', 'role', 'company', 'focus', 'tags'].map((field) => ({ [field]: contains }));
   }
 
-  const [docs, total] = await Promise.all([
-    MentorProfile.find(filter)
-      .sort(SORTS[sort])
-      .skip(Math.max(0, skip))
-      .limit(Math.min(100, Math.max(1, limit)))
-      .lean(),
-    MentorProfile.countDocuments(filter),
-  ]);
+  const find = (where: QueryFilter<IMentorProfile>, part: PagePart) =>
+    part.limit === 0
+      ? Promise.resolve([])
+      : MentorProfile.find(where).sort(SORTS[sort]).skip(part.skip).limit(part.limit).lean();
 
-  return { mentors: await withNextSlots(docs.map(toMentorDTO)), total };
+  if (!partnersFirst) {
+    const [docs, total] = await Promise.all([find(filter, { skip, limit }), MentorProfile.countDocuments(filter)]);
+    return { mentors: await withNextSlots(docs.map(toMentorDTO)), total };
+  }
+
+  // Mentors saved before `source` existed have none, and are not partners.
+  const partners = { ...filter, source: { $nin: ['pathora', null] } } as QueryFilter<IMentorProfile>;
+  const others = { ...filter, source: { $in: ['pathora', null] } } as QueryFilter<IMentorProfile>;
+  const [partnerTotal, otherTotal] = await Promise.all([
+    MentorProfile.countDocuments(partners),
+    MentorProfile.countDocuments(others),
+  ]);
+  const page = splitPage(skip, limit, partnerTotal);
+  const groups = await Promise.all([find(partners, page.first), find(others, page.second)]);
+  return { mentors: await withNextSlots(groups.flat().map(toMentorDTO)), total: partnerTotal + otherTotal };
 }
 
 export async function getMentor(mentorId: string): Promise<MentorDTO | null> {
@@ -85,7 +105,7 @@ export async function getMentorsByIds(ids: string[]): Promise<MentorDTO[]> {
 /**
  * Fill in `nextSlotAt` for a page of mentors.
  *
- * Runs the same slot generator the booking flow uses, so "Available this week"
+ * Uses the same slot rules as the booking flow, so "Available this week"
  * on a card can never disagree with what the picker then offers. Two queries
  * for the whole page — availability and bookings fetched with `$in` — rather
  * than two per mentor.
@@ -120,7 +140,7 @@ async function withNextSlots(mentors: MentorDTO[], now = new Date()): Promise<Me
     const rules = rulesByMentor.get(m.id);
     if (!m.acceptingBookings || !rules) return { ...m, nextSlotAt: null };
 
-    const [first] = generateSlots({
+    const first = nextSlot({
       rules,
       timeZone: m.timezone,
       now,

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { auth } from '@/auth';
 import { listBookingsForStudent } from '@/lib/db/queries/bookings';
 import type { BookingDTO, MentorDTO } from '@/lib/db/queries/dto';
+import { joinEarlyMinutes } from '@/lib/video/window';
 import SessionsBoard from '@/components/sessions/SessionsBoard';
 
 export const metadata = { title: 'Sessions · Pathora' };
@@ -27,7 +28,7 @@ export default async function SessionsPage() {
           Book a session
         </Link>
       </header>
-      <SessionsBoard bookings={withMentor} />
+      <SessionsBoard bookings={withMentor} earlyMinutes={joinEarlyMinutes()} />
     </main>
   );
 }

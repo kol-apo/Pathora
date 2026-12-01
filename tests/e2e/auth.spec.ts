@@ -41,6 +41,35 @@ test('sign-up refuses a short password, then signs up, asks for consent, and ope
   await expect(page.getByRole('heading', { name: /Welcome back, Amaka/ })).toBeVisible();
 });
 
+test('a security token replaced while signing up is renewed once; a wrong password is never tried twice', async ({ page }, info) => {
+  const t = tag(info);
+  let signIns = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/api/auth/callback/credentials')) signIns++;
+  });
+  // Only the first token is out of date, so the real server refuses it.
+  await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { csrfToken: 'out-of-date' } }), { times: 1 });
+
+  await page.goto('/signup');
+  await page.getByLabel('Full name').fill('Sena Addo');
+  await page.getByLabel('Email').fill(`sena.${t}@example.com`);
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await page.waitForURL(/\/welcome/);
+  expect(signIns).toBe(2);
+
+  // Leave the page first: a session refresh still in flight would put the cookie back.
+  await page.goto('about:blank');
+  await page.context().clearCookies();
+  signIns = 0;
+  await page.goto('/signin');
+  await page.getByLabel('Email').fill(`sena.${t}@example.com`);
+  await page.getByLabel('Password', { exact: true }).fill('not-the-password');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: /match an account/ })).toBeVisible();
+  expect(signIns).toBe(1);
+});
+
 test('a wrong password gets the same message as an unknown email', async ({ page }, info) => {
   const t = tag(info);
   const s = await createStudent('Tunde Bello', `tunde.${t}@example.com`);
