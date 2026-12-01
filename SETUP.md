@@ -1,6 +1,8 @@
 # Setting up the data layer and the checks
 
-This guide covers the database, the test suites, the research reports, and the prompt validator. For the app itself, see the [README](README.md#running-the-application).
+> **Start with the [README](README.md#set-up-from-scratch).** It has the full setup steps. This page has more detail about the data, the checks and the reports.
+
+This guide covers the database, the test suites, the research reports, and the prompt validator. For the app itself, see the [README](README.md#set-up-from-scratch).
 
 Pathora runs on **MongoDB**, through the Mongoose models in `lib/db/models/`. The readable schema is [docs/data-model.md](docs/data-model.md).
 
@@ -38,7 +40,7 @@ Also set `AUTH_SECRET` to a long random string; `.env.example` has a command tha
 ## 3. Load the data
 
 ```bash
-npm install
+npm ci
 npm run seed            # add -- --fresh to wipe every collection first
 ```
 
@@ -46,7 +48,6 @@ This creates:
 - an admin;
 - 12 approved mentors, three per sector, each with weekly hours and an interest vector;
 - the demo student;
-- 6 opportunities;
 - the 12 verified resources.
 
 It also builds every index. That step is required: the unique index on bookings is what stops two students taking one slot, and it only works once it exists in the database.
@@ -54,14 +55,15 @@ It also builds every index. That step is required: the unique index on bookings 
 ## 4. Run the checks
 
 ```bash
-npm run verify          # 288 offline checks; no database, network or API key needed
-npm run verify:db       # 80 checks against the database in MONGODB_URI
+npm run verify            # offline checks; no database, network or API key needed
+npm run verify:db:local   # database checks on a temporary database (recommended)
+npm run verify:db         # the same checks on the database in MONGODB_URI
 python3 prompts/validate_prompt.py   # 36 checks on the prompt specification
 ```
 
 For the prompt validator, run `pip install -r prompts/requirements.txt` once first.
 
-`verify:db` creates its own test records, tagged with a run marker, and deletes them at the end, so it is safe to run against a seeded database. It never touches the seeded data.
+`verify:db` creates its own test records, tagged with a run marker, and deletes them at the end, so it can run against a seeded development database. Like the seed, it refuses to run on Pathora's production database, where `npm run create-indexes` is the safe way to add indexes.
 
 ## 5. Become an admin
 
@@ -71,7 +73,7 @@ Sign up on the site with your own email, then promote that account:
 npm run make-admin -- you@example.com
 ```
 
-Sign out and back in. **Dashboard** now opens the admin console at `/admin`, where mentor applications are reviewed.
+The change takes effect straight away. **Dashboard** now opens the admin console at `/admin`, where mentor applications are reviewed.
 
 ### Opportunities
 
@@ -121,7 +123,7 @@ Prints the bridge conversion funnel per sector, output validity per prompt versi
 | Double booking | The unique index exists; five students booking one slot at once gives exactly one booking, and the other four get a clean "slot taken" |
 | Slots | A cancelled booking frees its slot; a taken slot stops being offered; a 3am booking is refused |
 | The bridge | A result surfaces exactly three approved mentors in its own sector, ranked exactly as an independent recalculation predicts; a repeat call returns the same three; another student cannot surface it |
-| Bridge bookings | Booking a mentor from another sector, or one not among the three, through the bridge is refused; a valid bridge booking stamps `viewedAt` (if missing) and `bookedAt`; the funnel report counts it |
+| Bridge bookings | Booking a mentor from another sector, or one not among the three, through the bridge is refused; a valid booking from a mentor's profile stamps `viewedAt` (if missing) and `bookedAt`; the funnel report counts it |
 | Cancelling | Another student cannot cancel a session; a started session cannot be cancelled; cancelling frees the slot at once; the bridge still counts the booking it led to |
 | Saving a discovery | The stored result carries the vector calculated from its answers, is surfaced with three mentors straight away, and becomes the student's latest result; a visitor with the same answers sees the same three in the same order |
 | Access | The owner can read a result. Another student cannot. A mentor surfaced but not booked cannot. The booked mentor can, but never sees the student's answers |

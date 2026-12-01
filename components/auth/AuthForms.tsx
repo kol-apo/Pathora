@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { signIn } from 'next-auth/react';
+import { passwordSignIn } from './passwordSignIn';
 import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { messageForError } from './messages';
 import { useHydrated } from '@/components/ui/useHydrated';
@@ -168,7 +169,7 @@ export function SignInForm({
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const res = await signIn('credentials', { email, password, redirect: false });
+    const res = await passwordSignIn(email, password);
     if (!res || res.error) {
       setError(messageForError(res?.code === 'credentials' ? 'CredentialsSignin' : (res?.error ?? 'Default')));
       setBusy(false);
@@ -242,7 +243,7 @@ export function SignUpForm({ googleEnabled, next }: { googleEnabled: boolean; ne
       return;
     }
 
-    const signedIn = await signIn('credentials', { email, password, redirect: false });
+    const signedIn = await passwordSignIn(email, password);
     if (!signedIn || signedIn.error) {
       // The account exists; send them to sign in rather than leave them stuck.
       router.push('/signin');
