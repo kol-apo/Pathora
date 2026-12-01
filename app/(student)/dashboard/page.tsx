@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowRight, Compass } from 'lucide-react';
 import { auth } from '@/auth';
 import { listBookingsForStudent } from '@/lib/db/queries/bookings';
+import MatchBooking from '@/components/discover/MatchBooking';
 import { bridgeForResult, getLatestResult, listOpenOpportunities } from '@/lib/db/queries/discovery';
 import type { BookingDTO, MentorDTO } from '@/lib/db/queries/dto';
 import { roleLine } from '@/lib/mentors';
@@ -239,12 +240,9 @@ export default async function OverviewPage() {
                       <p className="truncate text-[12.5px] text-muted">{roleLine(m)}</p>
                     </div>
                   </div>
-                  <Link
-                    href={`/consultants/${m.id}?bridge=${latest!.id}`}
-                    className="mt-auto rounded bg-navy py-2.5 text-center text-[13.5px] font-medium text-white transition-colors hover:bg-navy-deep"
-                  >
-                    Book a session
-                  </Link>
+                  <div className="mt-auto">
+                    <MatchBooking mentor={m} resultId={latest!.id} />
+                  </div>
                 </li>
               ))}
             </ul>

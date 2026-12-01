@@ -73,6 +73,34 @@ export function cosineSimilarity(
   return Math.round(Math.max(-1, Math.min(1, cos)) * 1e5) / 1e5;
 }
 
+/** How many shared interests "Why this mentor" names. */
+export const SHARED_INTERESTS = 2;
+
+/**
+ * The interests that best explain a match, strongest first, for "Why this
+ * mentor". This only describes a match: it plays no part in the ranking.
+ *
+ * Each axis adds (student x mentor) to the similarity, so that product ranks
+ * them. An axis is only called shared when it is strong for both people: at
+ * least half of each one's own highest score, because cosine compares
+ * direction, not size. May be empty, rather than claim something untrue.
+ */
+export function sharedInterests(
+  student: readonly number[] | null | undefined,
+  mentor: readonly number[] | null | undefined,
+  count = SHARED_INTERESTS,
+): string[] {
+  if (!isValidVector(student) || !isValidVector(mentor)) return [];
+  const studentTop = Math.max(...student);
+  const mentorTop = Math.max(...mentor);
+  if (studentTop === 0 || mentorTop === 0) return [];
+  return VECTOR_AXES.map((axis, i) => ({ label: axis.label, i, weight: student[i] * mentor[i] }))
+    .filter(({ i }) => student[i] >= studentTop / 2 && mentor[i] >= mentorTop / 2)
+    .sort((a, b) => b.weight - a.weight || a.i - b.i)
+    .slice(0, count)
+    .map((axis) => axis.label);
+}
+
 export interface Candidate {
   id: string;
   vector: readonly number[] | null | undefined;

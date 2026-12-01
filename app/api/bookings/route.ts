@@ -31,6 +31,8 @@ const CreateSchema = z.object({
   /** Set when the student came from one of the three mentors on their result. */
   discoveryResultId: z.string().min(1).optional(),
   viaBridge: z.boolean().optional(),
+  /** Set by one-tap booking, which skips the mentor's profile. */
+  withoutProfileView: z.boolean().optional(),
   /** The browser's timezone, so email times can be in the student's own time. */
   timeZone: z.string().max(64).optional(),
 });
@@ -67,6 +69,7 @@ export async function POST(request: Request) {
       topic: parsed.data.topic,
       discoveryResultId: parsed.data.discoveryResultId,
       viaBridge: parsed.data.viaBridge === true,
+      withoutProfileView: parsed.data.withoutProfileView === true,
       studentTimeZone: parsed.data.timeZone,
     });
     // The booking is made; a research-log failure must not turn it into an error.

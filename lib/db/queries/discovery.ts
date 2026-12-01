@@ -1,9 +1,10 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '../connect';
-import { BridgeRecommendation, DiscoveryResult, StudentProfile, VerifiedResource } from '../models';
+import { Booking, BridgeRecommendation, DiscoveryResult, MentorProfile, StudentProfile, VerifiedResource } from '../models';
 import { toDiscoveryResultDoc, type DiscoveryOutcome } from '@/lib/ai/discovery';
 import type { CareerMatch } from '@/lib/ai/schema';
 import { studentVectorFor, type DiscoveryAnswers } from '@/lib/discovery/questions';
+import { sharedInterests } from '@/lib/matching/similarity';
 import type { Sector } from '@/lib/types';
 import { DataError } from './errors';
 import { getDiscoveryResultForStudent } from './access';
@@ -20,9 +21,17 @@ import { listOpportunities } from './opportunities';
  * way, but nothing is written (see previewBridgeConsultants).
  */
 
+/** A recommended mentor, with what the student needs to decide and book. */
+export interface BridgeMentor extends MentorDTO {
+  /** Names only: the scores behind them never leave the server. */
+  sharedInterests: string[];
+  /** The student already has a session coming up with them. */
+  hasSession: boolean;
+}
+
 /** The three mentors on a result, best match first, or the reason there are none. */
 export type BridgeView =
-  | { status: 'ready'; mentors: MentorDTO[] }
+  | { status: 'ready'; mentors: BridgeMentor[] }
   | { status: 'insufficient'; sector: Sector };
 
 export interface SavedResultDTO {
@@ -62,6 +71,33 @@ export async function saveDiscoveryResult(
   return { id, bridge: await bridgeForResult(id, studentId) };
 }
 
+/** The mentors in their ranked order, with why each was matched and whether they are already booked. */
+async function describeMatches(
+  ids: string[],
+  studentVector: number[] | undefined,
+  studentId: string | null,
+): Promise<BridgeMentor[]> {
+  const [mentors, vectors, booked] = await Promise.all([
+    getMentorsByIds(ids),
+    MentorProfile.find({ _id: { $in: ids } }).select('profileVector').lean(),
+    studentId
+      ? Booking.distinct('mentor', {
+          student: studentId,
+          mentor: { $in: ids },
+          status: { $in: ['pending', 'confirmed'] },
+          endsAt: { $gte: new Date() },
+        })
+      : [],
+  ]);
+  const vectorOf = new Map(vectors.map((v) => [String(v._id), v.profileVector]));
+  const bookedIds = new Set(booked.map(String));
+  return mentors.map((m) => ({
+    ...m,
+    sharedInterests: sharedInterests(studentVector, vectorOf.get(m.id)),
+    hasSession: bookedIds.has(m.id),
+  }));
+}
+
 /**
  * The bridge for a stored result: surfaced on first call, read back after.
  * A sector without three approved mentors gives 'insufficient' rather than a
@@ -70,7 +106,9 @@ export async function saveDiscoveryResult(
 export async function bridgeForResult(resultId: string, studentId: string): Promise<BridgeView> {
   try {
     const recs = await surfaceBridgeConsultants(resultId, { studentId });
-    return { status: 'ready', mentors: await getMentorsByIds(recs.map((r) => r.mentorId)) };
+    const result = await DiscoveryResult.findById(resultId).select('studentVector').lean();
+    const ids = recs.map((r) => r.mentorId);
+    return { status: 'ready', mentors: await describeMatches(ids, result?.studentVector, studentId) };
   } catch (err) {
     if (err instanceof DataError && err.code === 'INSUFFICIENT_CONSULTANTS') {
       const result = await DiscoveryResult.findById(resultId).select('primary.sector').lean();
@@ -83,8 +121,9 @@ export async function bridgeForResult(resultId: string, studentId: string): Prom
 /** The bridge for answers that are not being stored. Same ranking, nothing written. */
 export async function previewBridge(answers: DiscoveryAnswers, sector: Sector): Promise<BridgeView> {
   try {
-    const ids = await previewBridgeConsultants(sector, studentVectorFor(answers));
-    return { status: 'ready', mentors: await getMentorsByIds(ids) };
+    const vector = studentVectorFor(answers);
+    const ids = await previewBridgeConsultants(sector, vector);
+    return { status: 'ready', mentors: await describeMatches(ids, vector, null) };
   } catch (err) {
     if (err instanceof DataError && err.code === 'INSUFFICIENT_CONSULTANTS') {
       return { status: 'insufficient', sector };
